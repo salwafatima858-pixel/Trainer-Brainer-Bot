@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title> ♟️Trainer Brainer | Chess Bot ♟️</title>
+
+    <style>
+      
+
+       body {
+    background-image: url("bot.ground.jpg");
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+
+    min-height: 100vh;
+    margin: 0;
+
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+}
+
+
+        h1 {
+            color: gold;
+        }
+
+        #board {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    width: 100%;
+    max-width: 480px;
+    aspect-ratio: 1;
+    box-sizing: border-box;
+    margin: 0;
+    border: 5px solid #4c3c91;
+}
+        .square {
+    aspect-ratio: 1;
+    min-width: 0;
+    min-height: 0;
+
+    display: flex;
+    justify-content: center;
+    align-items: center;
+
+    font-size: clamp(20px, 3vw, 42px);
+    cursor: pointer;
+    user-select: none;
+    position: relative;
+}
+
+        .light {
+            background: #f0d9b5;
+        }
+
+        .dark {
+            background: #b58863;
+        }
+
+        .selected {
+            outline: 4px solid gold;
+            outline-offset: -4px;
+        }
+
+        button {
+            background: gold;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 18px;
+        }
+
+        #status {
+            font-size: 20px;
+            margin: 15px;
+        }
+        .square {
+    position: relative;
+}
+
+.legal-move::after {
+    content: "";
+    position: absolute;
+    width: 25%;
+    height: 25%;
+    background-color: rgba(22, 22, 17, 0.6);
+    border-radius: 50%;
+    pointer-events: none;
+}
+
+.legal-capture {
+    box-shadow: inset 0 0 0 5px rgba(22, 22, 17, 0.6);
+}
+/* Chessboard layout and move history*/
+.game-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 480px) minmax(220px, 300px);
+    gap: 25px;
+    align-items: start;
+    max-width: 830px;
+    margin: 20px auto;
+    padding:0 15px;
+}
+#move-history {
+    background: rgba(0, 0, 0, 0.7);
+   border: 2px solid gold;
+   border-radius: 12px;
+   padding: 15px;
+   margin: 0 ;
+   box-sizing: border-box;
+   color: white;
+   text-align: left;
+   max-height: 480px;
+   overflow-y: auto;
+}
+#move-history h3 {
+    text-align: center;
+    color: gold;
+}
+#moves {
+     line-height: 2;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+}
+/*SMALLER SCREENS*/
+@media (max-width: 700px) {
+    .game-layout {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 480px;
+    }
+    #move-history {
+    width: 100%;
+    }
+}
+#difficulty {
+    background: gold;
+    color: black;
+    padding: 10px;
+    border-radius: 10px;
+    font-size: 16px;
+    border: none;
+    cursor: pointer;
+    margin: 10px;
+}
+    </style>
+
+</head>
+
+<body>
+
+    <h1>♟️ Trainer Brainer Bot ♟️</h1>
+
+    <p>You play White. The bot plays Black!</p>
+    <br/>
+    <label for="difficulty">Choose Difficulty:</label>
+    <select id="difficulty"> 
+        <option value="easy">🟢Easy</option>
+        <option value="medium">🟠Medium</option>
+        <option value="hard">🔴Hard</option>
+        <option value="gm">👑 Grandmaster</option>
+    </select>
+   
+
+ <div class="game-layout">
+
+    <!-- CHESSBOARD -->
+    <div id="board"></div>
+
+    <!-- MOVE HISTORY -->
+    <div id="move-history">
+        <h3>♟️ Moves Played</h3>
+        <div id="moves">No moves played yet.</div>
+    </div>
+
+</div>
+<p id="status">Your turn!</p>
+
+    <button onclick="restartGame()">Restart Game</button>
+    <button onclick="undoMove()">Undo Move</button>
+    <br/>
+  
+
+    <!-- Chess rules library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+    <script>
+        const pieceValues = {
+    p: 1,
+    n: 3,
+    b: 3,
+    r: 5,
+    q: 9,
+    k: 100
+};
+        const game = new Chess();
+
+        const boardElement = document.getElementById("board");
+        const statusElement = document.getElementById("status");
+
+        let selectedSquare = null;
+        let botThinking = false;
+        let botTimer = null;
+       let stockfish = null;
+let stockfishReady = false;
+let stockfishBusy = false;
+
+function startStockfish() {
+    stockfish = new Worker(
+        "engine/stockfish-19-lite-single.js"
+    );
+
+    stockfish.onmessage = function(event) {
+        const lines = String(event.data).split("\n");
+
+        for (const line of lines) {
+            if (line.trim() === "uciok") {
+                stockfish.postMessage("isready");
+            }
+
+            if (line.trim() === "readyok") {
+                stockfishReady = true;
+                console.log("Stockfish is ready!");
+            }
+
+            if (line.startsWith("bestmove") && stockfishBusy) {
+                stockfishBusy = false;
+
+                const move = line.split(" ")[1];
+
+                if (move && move !== "(none)") {
+                    game.move({
+                        from: move.substring(0, 2),
+                        to: move.substring(2, 4),
+                        promotion: move[4] || "q"
+                    });
+                }
+
+                botThinking = false;
+                drawBoard();
+                updateStatus();
+            }
+        }
+    };
+
+    stockfish.onerror = function(error) {
+        console.error("Stockfish error:", error);
+        stockfishReady = false;
+        stockfishBusy = false;
+        botThinking = false;
+        statusElement.textContent = "Stockfish failed to load.";
+    };
+
+    stockfish.postMessage("uci");
+}
+function resetStockfish() {
+    if (stockfish) {
+        stockfish.terminate();
+    }
+
+    stockfish = null;
+    stockfishReady = false;
+    stockfishBusy = false;
+
+    startStockfish();
+}
+        function evaluateBoard() {
+            if (game.in_checkmate()) {
+                return game.turn() === "b" ? -100000 : 100000;
+            }
+            if (game.in_draw()) {
+                return 0;
+            }
+            let score = 0;
+            for (const row of game.board()) {
+                for (const piece of row) {
+                    if (!piece) continue;
+                    const value = pieceValues[piece.type];
+                    if (piece.color === "b") {
+                        score += value
+                    } else{
+                        score -= value;
+                    }
+                }
+            }
+            return score;
+        }
+        function makeGrandmasterMove() {
+            if (!stockfishReady) {
+                botThinking = false;
+                statusElement.textContent =
+                "Stockfish is still loading. Try again.";
+                return;
+            }
+            stockfishBusy = true;
+            stockfish.postMessage(
+                "position fen " + game.fen()
+            );
+            stockfish.postMessage("go movetime 1000");
+        }
+       function minimax(depth, alpha, beta) {
+
+    if (depth === 0 || game.game_over()) {
+        return evaluateBoard();
+    }
+
+    const moves = game.moves();
+
+    if (game.turn() === "b") {
+
+        let bestScore = -Infinity;
+
+        for (const move of moves) {
+            game.move(move);
+
+            const score = minimax(depth - 1, alpha, beta);
+
+            game.undo();
+
+            bestScore = Math.max(bestScore, score);
+            alpha = Math.max(alpha, bestScore);
+
+            if (beta <= alpha) break;
+        }
+
+        return bestScore;
+
+    } else {
+
+        let bestScore = Infinity;
+
+        for (const move of moves) {
+            game.move(move);
+
+            const score = minimax(depth - 1, alpha, beta);
+
+            game.undo();
+
+            bestScore = Math.min(bestScore, score);
+            beta = Math.min(beta, bestScore);
+
+            if (beta <= alpha) break;
+        }
+
+        return bestScore;
+    }
+}
+
+function findBestMove() {
+    const moves = game.moves();
+    let bestMove = null;
+    let bestScore = -Infinity;
+
+    for (const move of moves) {
+        game.move(move);
+        const score = minimax(2, -Infinity, Infinity);
+        game.undo();
+        if (score > bestScore) {
+            bestScore = score;
+            bestMove = move;
+        }
+    }
+    return bestMove;
+}
+
+        const pieces = {
+            wk: "♚",
+            wq: "♛",
+            wr: "♜",
+            wb: "♝",
+            wn: "♞",
+            wp: "♟",
+
+            bk: "♔",
+            bq: "♕",
+            br: "♖",
+            bb: "♗",
+            bn: "♘",
+            bp: "♙"
+        };
+
+        function drawBoard() {
+            boardElement.innerHTML = "";
+
+            const board = game.board();
+            let legalMoves = [];
+
+if (selectedSquare !== null) {
+    legalMoves = game.moves({
+        square: selectedSquare,
+        verbose: true
+    });
+}
+
+            for (let row = 0; row < 8; row++) {
+                for (let col = 0; col < 8; col++) {
+
+                    const square = document.createElement("div");
+
+                    square.classList.add("square");
+
+                    square.classList.add(
+                        (row + col) % 2 === 0 ? "light" : "dark"
+                    );
+
+                    const squareName =
+                        "abcdefgh"[col] + (8 - row);
+
+                    const piece = board[row][col];
+
+                    if (piece) {
+                        square.textContent =
+                            pieces[piece.color + piece.type];
+                    }
+
+                    if (selectedSquare === squareName) {
+                        square.classList.add("selected");
+                    }
+                    const possibleMove = legalMoves.find(
+    move => move.to === squareName
+);
+
+if (possibleMove) {   
+    if (piece) {
+        square.classList.add("legal-capture");
+    } else {
+        square.classList.add("legal-move");
+    }
+}
+                    
+                   
+
+                    square.addEventListener("click", function() {
+                        handleClick(squareName);
+                    });
+
+                    boardElement.appendChild(square);
+                }
+            }
+            updateMoveHistory();
+        }
+
+        function handleClick(squareName) {
+
+            if (game.game_over() || botThinking || game.turn() !== "w") {
+                return;
+            }
+
+            if (selectedSquare === null) {
+
+                const piece = game.get(squareName);
+
+                if (piece && piece.color === "w") {
+                    selectedSquare = squareName;
+                }
+
+            } else {
+
+                const move = game.move({
+                    from: selectedSquare,
+                    to: squareName,
+                    promotion: "q"
+                });
+
+                selectedSquare = null;
+
+                if (move) {
+                    updateStatus();
+                    drawBoard();
+
+                    if (!game.game_over()) {
+                        botThinking = true;
+                        statusElement.textContent = "Bot is thinking, please wait...";
+
+                       
+                    botTimer = setTimeout(() => {
+                        makeBotMove();
+                        botTimer = null;
+                     }, 400);
+                    }
+
+                    return;
+                }
+
+                const piece = game.get(squareName);
+
+                if (piece && piece.color === "w") {
+                    selectedSquare = squareName;
+                }
+            }
+
+            drawBoard();
+        }
+
+      function makeBotMove() {
+
+    if (game.game_over()) {
+        botThinking = false;
+        updateStatus();
+        return;
+    }
+
+    const difficulty =
+        document.getElementById("difficulty").value;
+
+    const moves = game.moves({ verbose: true });
+
+    if (moves.length === 0) {
+        botThinking = false;
+        updateStatus();
+        return;
+    }
+
+    let chosenMove;
+
+    if (difficulty === "easy") {
+        //Easy bot code
+        chosenMove =
+            moves[Math.floor(Math.random() * moves.length)];
+
+    } else if (difficulty === "medium") {
+
+        let bestScore = -Infinity;
+
+        for (const move of moves) {
+            let score = Math.random() * 0.1;
+
+            if (move.captured) {
+                score += pieceValues[move.captured];
+            }
+
+            if (move.promotion) {
+                score += pieceValues[move.promotion];
+            }
+
+            if (score > bestScore) {
+                bestScore = score;
+                chosenMove = move;
+            }
+        }
+
+    } else if (difficulty === "hard") {
+
+        chosenMove = findBestMove();
+    } else if (difficulty === "gm") {
+        makeGrandmasterMove();
+        return;
+    }
+
+    if (chosenMove) {
+        game.move(chosenMove);
+    }
+
+    botThinking = false;
+
+    drawBoard();
+    updateStatus();
+}
+
+        function updateStatus() {
+
+            if (game.in_checkmate()) {
+                statusElement.textContent =
+                    game.turn() === "w"
+                    ? "Checkmate! The bot wins!"
+                    : "Checkmate! YOU WIN! 🏆";
+
+            } else if (game.in_draw()) {
+                statusElement.textContent = "It's a draw!";
+
+            } else if (game.in_check()) {
+                statusElement.textContent =
+                    game.turn() === "w"
+                    ? "You're in check!"
+                    : "Bot is in check!";
+
+            } else {
+                statusElement.textContent =
+                    game.turn() === "w"
+                    ? "Your turn!"
+                    : "Bot's turn!";
+            }
+        }
+        function updateMoveHistory() {
+    const history = game.history();
+    const movesElement = document.getElementById("moves");
+
+    if (history.length === 0) {
+        movesElement.textContent = "No moves played yet.";
+        return;
+    }
+
+    let moveText = "";
+
+    for (let i = 0; i < history.length; i += 2) {
+        const moveNumber = Math.floor(i / 2) + 1;
+        const whiteMove = history[i];
+        const blackMove = history[i + 1] || "";
+
+        moveText += `${moveNumber}. ${whiteMove} ${blackMove}  `;
+    }
+
+    movesElement.textContent = moveText;
+}
+
+        function restartGame() {
+           clearTimeout(botTimer);
+           botTimer = null;
+           resetStockfish();
+           game.reset();
+           selectedSquare = null;
+           botThinking = false;
+           drawBoard();
+              updateStatus();
+        }
+        function undoMove() {
+    clearTimeout(botTimer);
+    botTimer = null;
+
+    const history = game.history();
+
+    if (history.length === 0) {
+        statusElement.textContent = "No more moves to undo!";
+        return;
+    }
+
+    resetStockfish();
+
+    game.undo();
+
+    if (game.turn() === "b") {
+        game.undo();
+    }
+
+    selectedSquare = null;
+    botThinking = false;
+
+    drawBoard();
+    updateStatus();
+}
+//INITIALIZE THE GAME YAYAYAY UK WHAT I MEAN
+       startStockfish();
+       drawBoard();
+       updateStatus();
+    </script>
+</body>
+</html>
